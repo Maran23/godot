@@ -1271,6 +1271,11 @@ void DocumentEditorContainer::_close_tab(int p_idx, bool p_save) {
 			// scripts which are not saved to disk yet (have empty path).
 			if (!file->is_built_in()) {
 				save_current_script();
+				// Not saved, e.g. because the file changed on disk and the user is asked what to do first.
+				if (current->is_unsaved()) {
+					script_close_queue.clear();
+					return;
+				}
 			}
 		}
 		if (file.is_valid()) {
@@ -1401,8 +1406,11 @@ void DocumentEditorContainer::_queue_close_tabs() {
 		if (seb) {
 			// Maybe there are unsaved changes.
 			if (seb->is_unsaved()) {
+				// Canceling closes nothing, so the list would keep the tabs that are already closed.
+				document_list->update_list();
 				_ask_close_current_unsaved_tab(seb);
-				erase_tab_confirm->connect(SceneStringName(visibility_changed), callable_mp(this, &DocumentEditorContainer::_queue_close_tabs), CONNECT_ONE_SHOT);
+				// Deferred, because the dialog hides before it emits the answer, which applies to the current tab.
+				erase_tab_confirm->connect(SceneStringName(visibility_changed), callable_mp(this, &DocumentEditorContainer::_queue_close_tabs), CONNECT_ONE_SHOT | CONNECT_DEFERRED);
 				break;
 			}
 		}
@@ -2928,7 +2936,7 @@ void DocumentEditorContainer::_reload_scripts(bool p_refresh_only) {
 		if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(seb)) {
 			Dictionary state = teb->get_edit_state();
 			teb->reload_text();
-			teb->set_edit_state(state);
+			teb->set_edit_state(state, false);
 		}
 	}
 

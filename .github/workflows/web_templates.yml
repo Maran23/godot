@@ -1,0 +1,55 @@
+name: Web templates
+
+on:
+  push:
+    branches: [templates]
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.8-stable
+  # The version Godot's own CI uses, see web_builds.yml of the tag.
+  EM_VERSION: 6.0.12
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        template: [2d]
+
+    steps:
+      - name: Checkout Godot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: godotengine/godot
+          ref: ${{ env.GODOT_VERSION }}
+
+      - name: Checkout build profiles
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: templates
+
+      - name: Setup Emscripten
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: ${{ env.EM_VERSION }}
+
+      - name: Build
+        run: |
+          pip install --break-system-packages scons
+          scons profile=templates/${{ matrix.template }}/custom.py platform=web target=template_release threads=no
+
+      # A .tpz with only this template, godot-export takes it as godot_export_templates_download_url.
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: templates-${{ env.GODOT_VERSION }}
+          FILE: ${{ matrix.template }}_web.tpz
+        run: |
+          cp bin/godot.web.template_release.wasm32.nothreads.zip web_nothreads_release.zip
+          zip "$FILE" web_nothreads_release.zip
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "$TAG" --notes "Small Godot export templates." || gh release view "$TAG" -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$FILE" -R "$GITHUB_REPOSITORY" --clobber

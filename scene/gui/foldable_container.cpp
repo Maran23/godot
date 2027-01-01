@@ -276,13 +276,26 @@ void FoldableContainer::gui_input(const Ref<InputEvent> &p_event) {
 
 	Ref<InputEventMouseButton> b = p_event;
 	if (b.is_valid()) {
-		if (b->get_button_index() == MouseButton::LEFT && b->is_pressed() && _get_title_rect().has_point(b->get_position())) {
-			const bool previously_folded = folded;
-			set_folded(!folded);
-			if (previously_folded != folded) {
-				play_theme_sound(folded ? theme_cache.folded_sound : theme_cache.expanded_sound);
+		if (b->get_button_index() != MouseButton::LEFT) {
+			return;
+		}
+
+		const bool on_title = _get_title_rect().has_point(b->get_position());
+		if (b->is_pressed()) {
+			is_pressing_title = on_title;
+			if (on_title) {
+				accept_event();
 			}
-			emit_signal(SNAME("folding_changed"), folded);
+		} else if (is_pressing_title) {
+			is_pressing_title = false;
+			if (on_title && !b->is_canceled()) {
+				const bool previously_folded = folded;
+				set_folded(!folded);
+				if (previously_folded != folded) {
+					play_theme_sound(folded ? theme_cache.folded_sound : theme_cache.expanded_sound);
+				}
+				emit_signal(SNAME("folding_changed"), folded);
+			}
 			accept_event();
 		}
 	}
@@ -432,6 +445,11 @@ void FoldableContainer::_notification(int p_what) {
 				is_hovering = false;
 				queue_redraw();
 			}
+		} break;
+
+		case NOTIFICATION_DRAG_BEGIN:
+		case NOTIFICATION_SCROLL_BEGIN: {
+			is_pressing_title = false;
 		} break;
 
 		case NOTIFICATION_LAYOUT_DIRECTION_CHANGED:

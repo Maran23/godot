@@ -38,6 +38,7 @@ TEST_FORCE_LINK(test_foldable_container)
 #include "scene/gui/foldable_container.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "tests/display_server_mock.h"
 
 namespace TestFoldableContainer {
 
@@ -263,6 +264,35 @@ TEST_CASE("[SceneTree][FoldableContainer] FoldableGroup behavior") {
 
 	memdelete(container_b);
 	memdelete(container_a);
+}
+
+TEST_CASE("[SceneTree][FoldableContainer] Folding by mouse") {
+	FoldableContainer *foldable_container = memnew(FoldableContainer("Section"));
+	foldable_container->set_size(Size2(200, 200));
+	SceneTree::get_singleton()->get_root()->add_child(foldable_container);
+	SceneTree::get_singleton()->process(0);
+
+	const Point2 on_title = Point2(20, 5);
+	SEND_GUI_MOUSE_BUTTON_EVENT(on_title, MouseButton::LEFT, MouseButtonMask::LEFT, Key::NONE);
+	CHECK_FALSE(foldable_container->is_folded());
+
+	SUBCASE("A release on the title folds") {
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(on_title, MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK(foldable_container->is_folded());
+	}
+
+	SUBCASE("A release beside the title does not fold") {
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(Point2(20, 150), MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(foldable_container->is_folded());
+	}
+
+	SUBCASE("A scroll that started on the title does not fold") {
+		foldable_container->notification(Control::NOTIFICATION_SCROLL_BEGIN);
+		SEND_GUI_MOUSE_BUTTON_RELEASED_EVENT(on_title, MouseButton::LEFT, MouseButtonMask::NONE, Key::NONE);
+		CHECK_FALSE(foldable_container->is_folded());
+	}
+
+	memdelete(foldable_container);
 }
 
 } // namespace TestFoldableContainer

@@ -33,6 +33,7 @@
 #include "core/config/engine.h"
 #include "core/input/input.h"
 #include "core/object/class_db.h"
+#include "scene/main/viewport.h"
 #include "scene/theme/theme_db.h"
 #include "servers/display/accessibility_server.h"
 
@@ -47,6 +48,51 @@ Size2 Slider::get_minimum_size() const {
 	}
 }
 
+void Slider::_start_grab(const Point2 &p_position) {
+	Ref<Texture2D> grabber;
+	if (mouse_inside || has_focus(true)) {
+		grabber = theme_cache.grabber_hl_icon;
+	} else {
+		grabber = theme_cache.grabber_icon;
+	}
+
+	grab.pos = orientation == VERTICAL ? p_position.y : p_position.x;
+	grab.value_before_dragging = get_as_ratio();
+	play_theme_sound(theme_cache.drag_started_sound);
+	emit_signal(SNAME("drag_started"));
+
+	double grab_width = theme_cache.center_grabber ? 0.0 : (double)grabber->get_width();
+	double grab_height = theme_cache.center_grabber ? 0.0 : (double)grabber->get_height();
+	double max = orientation == VERTICAL ? get_size().height - grab_height : get_size().width - grab_width;
+	set_block_signals(true);
+	if (orientation == VERTICAL) {
+		set_as_ratio(1 - (((double)grab.pos - (grab_height / 2.0)) / max));
+	} else {
+		double v = ((double)grab.pos - (grab_width / 2.0)) / max;
+		set_as_ratio(is_layout_rtl() ? 1 - v : v);
+	}
+	set_block_signals(false);
+	grab.active = true;
+	grab.uvalue = get_as_ratio();
+
+	_notify_shared_value_changed();
+}
+
+void Slider::_end_grab() {
+	grab.active = false;
+
+	const bool value_changed = !Math::is_equal_approx((double)grab.value_before_dragging, get_as_ratio());
+	play_theme_sound(theme_cache.drag_ended_sound);
+	emit_signal(SNAME("drag_ended"), value_changed);
+}
+
+bool Slider::_is_touch_along(const Point2 &p_position, real_t p_threshold) const {
+	const Vector2 moved = (p_position - grab.touch_from).abs();
+	const real_t along = orientation == VERTICAL ? moved.y : moved.x;
+	const real_t across = orientation == VERTICAL ? moved.x : moved.y;
+	return along > across && along > p_threshold;
+}
+
 void Slider::gui_input(const Ref<InputEvent> &p_event) {
 	ERR_FAIL_COND(p_event.is_null());
 
@@ -54,50 +100,17 @@ void Slider::gui_input(const Ref<InputEvent> &p_event) {
 		return;
 	}
 
-	bool is_real_event = p_event->get_device() != InputEvent::DEVICE_ID_EMULATION;
+	const bool is_real_event = p_event->get_device() != InputEvent::DEVICE_ID_EMULATION;
 
 	Ref<InputEventMouseButton> mb = p_event;
-	Ref<InputEventScreenTouch> touch = p_event;
-	if ((mb.is_valid() || touch.is_valid()) && is_real_event) {
-		if ((mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) || touch.is_valid()) {
-			bool is_pressed = mb.is_valid() ? mb->is_pressed() : touch->is_pressed();
-			if (is_pressed) {
-				Ref<Texture2D> grabber;
-				if (mouse_inside || has_focus(true)) {
-					grabber = theme_cache.grabber_hl_icon;
-				} else {
-					grabber = theme_cache.grabber_icon;
-				}
-
-				Vector2 pos = mb.is_valid() ? mb->get_position() : touch->get_position();
-				grab.pos = orientation == VERTICAL ? pos.y : pos.x;
-				grab.value_before_dragging = get_as_ratio();
-				play_theme_sound(theme_cache.drag_started_sound);
-				emit_signal(SNAME("drag_started"));
-
-				double grab_width = theme_cache.center_grabber ? 0.0 : (double)grabber->get_width();
-				double grab_height = theme_cache.center_grabber ? 0.0 : (double)grabber->get_height();
-				double max = orientation == VERTICAL ? get_size().height - grab_height : get_size().width - grab_width;
-				set_block_signals(true);
-				if (orientation == VERTICAL) {
-					set_as_ratio(1 - (((double)grab.pos - (grab_height / 2.0)) / max));
-				} else {
-					double v = ((double)grab.pos - (grab_width / 2.0)) / max;
-					set_as_ratio(is_layout_rtl() ? 1 - v : v);
-				}
-				set_block_signals(false);
-				grab.active = true;
-				grab.uvalue = get_as_ratio();
-
-				_notify_shared_value_changed();
+	if (mb.is_valid() && is_real_event) {
+		if (mb->get_button_index() == MouseButton::LEFT) {
+			if (mb->is_pressed()) {
+				_start_grab(mb->get_position());
 			} else {
-				grab.active = false;
-
-				const bool value_changed = !Math::is_equal_approx((double)grab.value_before_dragging, get_as_ratio());
-				play_theme_sound(theme_cache.drag_ended_sound);
-				emit_signal(SNAME("drag_ended"), value_changed);
+				_end_grab();
 			}
-		} else if (mb.is_valid() && scrollable) {
+		} else if (scrollable) {
 			if (mb->is_pressed() && mb->get_button_index() == MouseButton::WHEEL_UP) {
 				if (_is_focusable()) {
 					grab_focus();
@@ -114,11 +127,31 @@ void Slider::gui_input(const Ref<InputEvent> &p_event) {
 		}
 	}
 
+	Ref<InputEventScreenTouch> touch = p_event;
+	if (touch.is_valid() && is_real_event) {
+		if (touch->is_pressed()) {
+			grab.touch_from = touch->get_position();
+			grab.touch_pending = true;
+		} else {
+			if (grab.touch_pending && !touch->is_canceled()) {
+				_start_grab(touch->get_position());
+			}
+			grab.touch_pending = false;
+			if (grab.active) {
+				_end_grab();
+			}
+		}
+	}
+
 	Ref<InputEventMouseMotion> mm = p_event;
 	Ref<InputEventScreenDrag> drag = p_event;
 	if ((mm.is_valid() || drag.is_valid()) && is_real_event) {
+		const Vector2 pos = mm.is_valid() ? mm->get_position() : drag->get_position();
+		if (drag.is_valid() && grab.touch_pending && _is_touch_along(pos, get_viewport()->get_drag_threshold())) {
+			grab.touch_pending = false;
+			_start_grab(pos);
+		}
 		if (grab.active) {
-			Vector2 pos = mm.is_valid() ? mm->get_position() : drag->get_position();
 			Size2i size = get_size();
 			Ref<Texture2D> grabber = theme_cache.grabber_hl_icon;
 			double grab_width = theme_cache.center_grabber ? 0.0 : (double)grabber->get_width();
@@ -136,6 +169,10 @@ void Slider::gui_input(const Ref<InputEvent> &p_event) {
 			double umotion = motion / double(areasize);
 			set_as_ratio(grab.uvalue + umotion);
 		}
+	}
+
+	if (drag.is_valid() && (grab.active || (grab.touch_pending && _is_touch_along(drag->get_position(), 0)))) {
+		accept_event(); // A parent ScrollContainer must not scroll.
 	}
 
 	Input *input = Input::get_singleton();
@@ -284,10 +321,15 @@ void Slider::_notification(int p_what) {
 			queue_redraw();
 		} break;
 
+		case NOTIFICATION_SCROLL_BEGIN: {
+			grab.touch_pending = false;
+		} break;
+
 		case NOTIFICATION_VISIBILITY_CHANGED:
 		case NOTIFICATION_EXIT_TREE: {
 			mouse_inside = false;
 			grab.active = false;
+			grab.touch_pending = false;
 		} break;
 
 		case NOTIFICATION_DRAW: {

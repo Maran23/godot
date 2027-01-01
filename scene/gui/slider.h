@@ -49,6 +49,8 @@ private:
 		double uvalue = 0.0; // Value at `pos`.
 		double value_before_dragging = 0.0;
 		bool active = false;
+		Point2 touch_from;
+		bool touch_pending = false; // Touched, but it may still become a scroll.
 	} grab;
 
 	int ticks = 0;
@@ -89,6 +91,10 @@ private:
 
 protected:
 	bool ticks_on_borders = false;
+
+	void _start_grab(const Point2 &p_position);
+	void _end_grab();
+	bool _is_touch_along(const Point2 &p_position, real_t p_threshold) const;
 
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 	void _notification(int p_what);
